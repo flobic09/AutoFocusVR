@@ -38,6 +38,7 @@ void WindowFocusManager::SetGameWindowHandle(REX::W32::HWND hwnd) {
     m_gameHwnd.store(hwnd);
     m_lastForegroundTime = std::chrono::steady_clock::now();
     m_wasForeground.store(true);
+    m_consecutiveFailures = 0;
     logger::info("WindowFocusManager: Game HWND set to {:#x}", reinterpret_cast<std::uintptr_t>(hwnd));
 }
 
@@ -102,6 +103,7 @@ void WindowFocusManager::RefocusIfNeeded() {
             logger::debug("WindowFocusManager: Window regained focus naturally");
         }
         m_lastForegroundTime = std::chrono::steady_clock::now();
+        m_consecutiveFailures = 0;
         return;
     }
     
@@ -141,11 +143,20 @@ void WindowFocusManager::RefocusIfNeeded() {
             return; // Another refocus already in progress
         }
         
-        logger::info("WindowFocusManager: Refocusing after {} ms unfocused", elapsed.count());
+        logger::info("WindowFocusManager: Refocusing after {} ms unfocused (failures: {})", elapsed.count(), m_consecutiveFailures.load());
         bool success = RefocusWindow();
         
         if (success) {
             m_lastForegroundTime = now;
+            m_consecutiveFailures = 0;
+        } else {
+            m_consecutiveFailures++;
+            // After repeated failures, back off to avoid log spam and CPU waste
+            if (m_consecutiveFailures.load() >= 5) {
+                // Extend the "last foreground" time to create a longer cooldown
+                m_lastForegroundTime = now + std::chrono::seconds(10);
+                logger::warn("WindowFocusManager: {} consecutive refocus failures, backing off for 10s", m_consecutiveFailures.load());
+            }
         }
         
         m_refocusInProgress.store(false);
@@ -159,6 +170,10 @@ bool WindowFocusManager::RefocusWindow() {
     }
     
     HWND wnd = reinterpret_cast<HWND>(hwnd);
+    HWND foreWnd = GetForegroundWindow();
+    
+    // Try to allow foreground activation (helps with Vista+ restrictions)
+    AllowSetForegroundWindow(ASFW_ANY);
     
     // First try simple SetForegroundWindow
     if (SetForegroundWindow(wnd)) {
@@ -166,8 +181,18 @@ bool WindowFocusManager::RefocusWindow() {
         return true;
     }
     
+    // Log what window currently has foreground (for diagnostics)
+    if (foreWnd && foreWnd != wnd) {
+        char foreTitle[256] = {0};
+        GetWindowTextA(foreWnd, foreTitle, sizeof(foreTitle));
+        DWORD forePid = 0;
+        GetWindowThreadProcessId(foreWnd, &forePid);
+        logger::warn("WindowFocusManager: SetForegroundWindow failed. Foreground window: {:#x} (PID: {}, Title: '{}')", 
+                     reinterpret_cast<std::uintptr_t>(foreWnd), forePid, foreTitle);
+    }
+    
     // Fallback: AttachThreadInput method (like OpenComposite) - NO BringWindowToTop
-    DWORD foreThread = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);
+    DWORD foreThread = GetWindowThreadProcessId(foreWnd, nullptr);
     DWORD thisThread = GetCurrentThreadId();
     
     if (foreThread != thisThread) {
@@ -184,7 +209,7 @@ bool WindowFocusManager::RefocusWindow() {
         }
     }
     
-    logger::warn("WindowFocusManager: Refocus failed");
+    logger::warn("WindowFocusManager: Refocus failed (both methods)");
     return false;
 }
 

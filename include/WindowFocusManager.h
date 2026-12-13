@@ -38,5 +38,8 @@ namespace AutoFocusVR {
         
         // Prevent re-entrant refocus
         std::atomic<bool> m_refocusInProgress{false};
+        
+        // Track consecutive failures for backoff
+        std::atomic<int> m_consecutiveFailures{0};
     };
 }
