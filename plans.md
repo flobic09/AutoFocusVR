@@ -58,13 +58,14 @@
 - [x] Update `meta.ini` version to `0.2.0.1`
 - [x] Smoke test: launch Skyrim VR via MO2, Alt-Tab to desktop/MO2/Notepad++, verify refocus within ~3 s
 - [x] Collect log evidence (`AutoFocusVR.log`)
+- [x] **Testrun done**: All TC-01..TC-07 pass. Refocus works even at aggressive 50ms check / 50ms refocus delay (proves foreground lock defeated).
 
 #### Phase 6 — Documentation & merge
 - [x] Update `CHANGELOG.md` (Unreleased): Added/Changed/Fixed entries
 - [x] Update `bugs.md`: new BUG-003 (refocus fails against foreground lock) with resolution
 - [x] Update `plans.md`: mark steps complete
 - [x] Bump version in `CMakeLists.txt` + `vcpkg.json` → `0.2.0.1`
-- [ ] Commit on `feature/settings-menu`, merge to `main` (`git merge --no-ff`)
+- [x] Commit on `feature/settings-menu`, merge to `main` (`git merge --no-ff`)
 
 ### Test Cases (from `tests.md`)
 | Scenario | Preconditions | Steps | Expected |
