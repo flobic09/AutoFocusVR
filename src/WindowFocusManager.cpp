@@ -16,7 +16,7 @@ bool WindowFocusManager::Start() {
     if (m_running.exchange(true)) {
         return true;
     }
-    
+
     m_worker = std::jthread([this](std::stop_token st) { RunWorker(st); });
     logger::info("WindowFocusManager: Worker started");
     return true;
@@ -26,7 +26,7 @@ void WindowFocusManager::Stop() {
     if (!m_running.exchange(false)) {
         return;
     }
-    
+
     if (m_worker.joinable()) {
         m_worker.request_stop();
         m_worker.join();
@@ -36,7 +36,7 @@ void WindowFocusManager::Stop() {
 
 void WindowFocusManager::SetGameWindowHandle(REX::W32::HWND hwnd) {
     m_gameHwnd.store(hwnd);
-    m_lastForegroundTime = std::chrono::steady_clock::now();
+    m_lastForegroundTime.store(std::chrono::steady_clock::now());
     m_wasForeground.store(true);
     m_consecutiveFailures = 0;
     logger::info("WindowFocusManager: Game HWND set to {:#x}", reinterpret_cast<std::uintptr_t>(hwnd));
@@ -44,17 +44,24 @@ void WindowFocusManager::SetGameWindowHandle(REX::W32::HWND hwnd) {
 
 void WindowFocusManager::RunWorker(std::stop_token st) {
     using namespace std::chrono_literals;
-    
+
     while (!st.stop_requested()) {
-        std::this_thread::sleep_for(3s);
-        
+        // Sleep in small slices to respond quickly to stop requests and config changes
+        constexpr auto slice = 50ms;
+        const int intervalMs = m_checkIntervalMs.load();
+        const auto totalSlices = (intervalMs + slice.count() - 1) / slice.count();
+
+        for (int i = 0; i < totalSlices && !st.stop_requested(); ++i) {
+            std::this_thread::sleep_for(slice);
+        }
+
         if (st.stop_requested()) break;
-        
+
         // Check and cache UI state on game thread
         if (auto* taskInterface = SKSE::GetTaskInterface()) {
             taskInterface->AddTask([this]() { CheckAndCacheUIState(); });
         }
-        
+
         // Do the refocus check on worker thread (not blocking SKSE task queue)
         RefocusIfNeeded();
     }
@@ -63,11 +70,12 @@ void WindowFocusManager::RunWorker(std::stop_token st) {
 void WindowFocusManager::CheckAndCacheUIState() {
     const auto* settings = Settings::GetSingleton();
     const auto& config = settings->GetConfig();
-    
+
     m_enabled.store(config.enabled);
-    m_refocusDelayMs = config.refocusDelayMs;
+    m_refocusDelayMs.store(config.refocusDelayMs);
+    m_checkIntervalMs.store(config.checkIntervalMs);
     m_refocusMinimized.store(config.refocusMinimized);
-    
+
     if (auto* ui = RE::UI::GetSingleton()) {
         m_gamePaused.store(ui->GameIsPaused());
         m_consoleOpen.store(ui->IsMenuOpen(RE::Console::MENU_NAME));
@@ -79,7 +87,7 @@ void WindowFocusManager::RefocusIfNeeded() {
     if (!m_enabled.load()) {
         return;
     }
-    
+
     REX::W32::HWND hwnd = m_gameHwnd.load();
     if (!hwnd || !IsWindow(reinterpret_cast<HWND>(hwnd))) {
         // Try to re-resolve from Main
@@ -94,71 +102,96 @@ void WindowFocusManager::RefocusIfNeeded() {
             return;
         }
     }
-    
+
     HWND wnd = reinterpret_cast<HWND>(hwnd);
     const bool isForeground = (GetForegroundWindow() == wnd);
-    
+
     if (isForeground) {
         if (!m_wasForeground.exchange(true)) {
             logger::debug("WindowFocusManager: Window regained focus naturally");
         }
-        m_lastForegroundTime = std::chrono::steady_clock::now();
+        m_lastForegroundTime.store(std::chrono::steady_clock::now());
         m_consecutiveFailures = 0;
+        m_skipLoggedThisEpisode.store(false);
         return;
     }
-    
+
     if (m_wasForeground.exchange(false)) {
-        m_lastForegroundTime = std::chrono::steady_clock::now();
+        m_lastForegroundTime.store(std::chrono::steady_clock::now());
         logger::debug("WindowFocusManager: Window lost focus");
+        m_skipLoggedThisEpisode.store(false);
     }
-    
-    // Check skip conditions using cached state
+
+    // Check skip conditions using cached state, log once per episode
     if (m_gamePaused.load()) {
-        m_lastForegroundTime = std::chrono::steady_clock::now(); // Reset timer while paused
+        m_lastForegroundTime.store(std::chrono::steady_clock::now()); // Reset timer while paused
+        if (!m_skipLoggedThisEpisode.exchange(true)) {
+            logger::info("Refocus skipped: game paused");
+        } else if (Settings::GetSingleton()->GetConfig().debugLog) {
+            logger::debug("Refocus skipped: game paused");
+        }
         return;
     }
-    
+
     if (m_consoleOpen.load()) {
-        m_lastForegroundTime = std::chrono::steady_clock::now();
+        m_lastForegroundTime.store(std::chrono::steady_clock::now());
+        if (!m_skipLoggedThisEpisode.exchange(true)) {
+            logger::info("Refocus skipped: console open");
+        } else if (Settings::GetSingleton()->GetConfig().debugLog) {
+            logger::debug("Refocus skipped: console open");
+        }
         return;
     }
-    
+
     if (m_tweenMenuOpen.load()) {
-        m_lastForegroundTime = std::chrono::steady_clock::now();
+        m_lastForegroundTime.store(std::chrono::steady_clock::now());
+        if (!m_skipLoggedThisEpisode.exchange(true)) {
+            logger::info("Refocus skipped: tween menu open");
+        } else if (Settings::GetSingleton()->GetConfig().debugLog) {
+            logger::debug("Refocus skipped: tween menu open");
+        }
         return;
     }
-    
+
     // Check minimized state
     if (!m_refocusMinimized.load() && IsIconic(wnd)) {
+        if (!m_skipLoggedThisEpisode.exchange(true)) {
+            logger::info("Refocus skipped: window minimized");
+        } else if (Settings::GetSingleton()->GetConfig().debugLog) {
+            logger::debug("Refocus skipped: window minimized");
+        }
         return;
     }
-    
+
+    // Clear skip log flag since we're now eligible for refocus
+    m_skipLoggedThisEpisode.store(false);
+
     // Check if enough time has passed
     const auto now = std::chrono::steady_clock::now();
-    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_lastForegroundTime);
-    
-    if (elapsed.count() >= m_refocusDelayMs) {
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_lastForegroundTime.load());
+
+    if (elapsed.count() >= m_refocusDelayMs.load()) {
         // Prevent re-entrant refocus attempts
         if (m_refocusInProgress.exchange(true)) {
             return; // Another refocus already in progress
         }
-        
+
         logger::info("WindowFocusManager: Refocusing after {} ms unfocused (failures: {})", elapsed.count(), m_consecutiveFailures.load());
         bool success = RefocusWindow();
-        
+
         if (success) {
-            m_lastForegroundTime = now;
+            m_lastForegroundTime.store(now);
             m_consecutiveFailures = 0;
         } else {
             m_consecutiveFailures++;
             // After repeated failures, back off to avoid log spam and CPU waste
             if (m_consecutiveFailures.load() >= 5) {
                 // Extend the "last foreground" time to create a longer cooldown
-                m_lastForegroundTime = now + std::chrono::seconds(10);
+                m_lastForegroundTime.store(now + std::chrono::seconds(10));
                 logger::warn("WindowFocusManager: {} consecutive refocus failures, backing off for 10s", m_consecutiveFailures.load());
             }
         }
-        
+
         m_refocusInProgress.store(false);
     }
 }
@@ -168,47 +201,47 @@ bool WindowFocusManager::RefocusWindow() {
     if (!hwnd || !IsWindow(reinterpret_cast<HWND>(hwnd))) {
         return false;
     }
-    
+
     HWND wnd = reinterpret_cast<HWND>(hwnd);
     HWND foreWnd = GetForegroundWindow();
-    
+
     // Try to allow foreground activation (helps with Vista+ restrictions)
     AllowSetForegroundWindow(ASFW_ANY);
-    
+
     // First try simple SetForegroundWindow
     if (SetForegroundWindow(wnd)) {
         logger::info("WindowFocusManager: Refocused via SetForegroundWindow");
         return true;
     }
-    
+
     // Log what window currently has foreground (for diagnostics)
     if (foreWnd && foreWnd != wnd) {
         char foreTitle[256] = {0};
         GetWindowTextA(foreWnd, foreTitle, sizeof(foreTitle));
         DWORD forePid = 0;
         GetWindowThreadProcessId(foreWnd, &forePid);
-        logger::warn("WindowFocusManager: SetForegroundWindow failed. Foreground window: {:#x} (PID: {}, Title: '{}')", 
+        logger::warn("WindowFocusManager: SetForegroundWindow failed. Foreground window: {:#x} (PID: {}, Title: '{}')",
                      reinterpret_cast<std::uintptr_t>(foreWnd), forePid, foreTitle);
     }
-    
+
     // Fallback: AttachThreadInput method (like OpenComposite) - NO BringWindowToTop
     DWORD foreThread = GetWindowThreadProcessId(foreWnd, nullptr);
     DWORD thisThread = GetCurrentThreadId();
-    
+
     if (foreThread != thisThread) {
         if (AttachThreadInput(thisThread, foreThread, TRUE)) {
             // Don't call BringWindowToTop - it can hang indefinitely
             SetForegroundWindow(wnd);
             SetFocus(wnd);
             AttachThreadInput(thisThread, foreThread, FALSE);
-            
+
             if (GetForegroundWindow() == wnd) {
                 logger::info("WindowFocusManager: Refocused via AttachThreadInput");
                 return true;
             }
         }
     }
-    
+
     logger::warn("WindowFocusManager: Refocus failed (both methods)");
     return false;
 }

@@ -1,18 +1,17 @@
 #include "Settings.h"
 #include "WindowFocusManager.h"
+#include "UI.h"
 #include "logger.h"
 #include <filesystem>
 
 namespace {
-    std::string g_settingsPath = "Data/SKSE/Plugins/AutoFocusVR/AutoFocusVR.ini";
-
     void EnsureConfigDir() {
         std::filesystem::create_directories("Data/SKSE/Plugins/AutoFocusVR");
     }
 
     void GenerateDefaultConfig() {
-        if (!std::filesystem::exists(g_settingsPath)) {
-            AutoFocusVR::Settings::GetSingleton()->Save(g_settingsPath);
+        if (!std::filesystem::exists(AutoFocusVR::Settings::kSettingsPath)) {
+            AutoFocusVR::Settings::GetSingleton()->Save(AutoFocusVR::Settings::kSettingsPath);
         }
     }
 }
@@ -28,7 +27,7 @@ void OnMessage(SKSE::MessagingInterface::Message* message) {
         GenerateDefaultConfig();
 
         // Load settings
-        AutoFocusVR::Settings::GetSingleton()->Load(g_settingsPath);
+        AutoFocusVR::Settings::GetSingleton()->Load(AutoFocusVR::Settings::kSettingsPath);
 
         // Get game window handle from Main
         if (auto* main = RE::Main::GetSingleton()) {
@@ -42,6 +41,9 @@ void OnMessage(SKSE::MessagingInterface::Message* message) {
 
         // Start the focus manager
         AutoFocusVR::WindowFocusManager::GetSingleton()->Start();
+
+        // Register UI with SKSE Menu Framework
+        AutoFocusVR::UI::Register();
 
         logger::info("AutoFocus VR initialized");
     }
@@ -80,7 +82,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     SKSE::Init(skse);
 
     // Load settings early (uses defaults if file doesn't exist yet)
-    AutoFocusVR::Settings::GetSingleton()->Load(g_settingsPath);
+    AutoFocusVR::Settings::GetSingleton()->Load(AutoFocusVR::Settings::kSettingsPath);
 
     // Register messaging listener
     SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
