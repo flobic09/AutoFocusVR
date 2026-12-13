@@ -1,5 +1,30 @@
 # Bugs
 
+## BUG-003 - Refocus fails against Windows foreground lock (v0.2.0.1)
+**Severity**: Critical
+**Status**: Fixed (v0.2.0.1)
+**Observed Version**: 0.2.0.0
+**Symptoms**: Refocus attempts every ~500 ms fail against MO2, Mixed Reality Portal, Notepad++, and other foreground windows. Log shows `SetForegroundWindow failed` + `Refocus failed (both methods)` repeatedly. After 5 failures, 10s backoff kicks in but next cycle repeats.
+**Evidence**: `AutoFocusVR.log` 16:33–16:36 shows 30+ consecutive failures across multiple foreground owners (PIDs 22916, 16580, 32312, 28536). All `SetForegroundWindow` and `AttachThreadInput` attempts fail.
+**Root Cause**: Multiple compounding issues:
+1. **Config regression**: `CheckIntervalMs` defaulted to 500 ms in INI, `Settings::Load` fallback, atomic default, and UI help text — overriding the 3000 ms that was working in v0.1.0.0 (`9355395`).
+2. **Foreground lock**: Windows denies `SetForegroundWindow` from non-foreground process after user clicks another window (ForegroundLockTimeout = 200 s). The old 2-step chain (`SetForegroundWindow` → `AttachThreadInput`) was insufficient.
+3. **No Win32 diagnostics**: `GetLastError()` not logged, so failure reason unknown.
+4. **Backoff too late**: Only after 5 consecutive failures.
+5. **DebugLog ignored at startup**: Log level was compile-time only.
+**Fix**: 
+- Restored `CheckIntervalMs` default to 3000 ms everywhere (INI, fallback, atomic, UI).
+- Replaced `RefocusWindow()` with 3-step chain: `SetForegroundWindow` → `SwitchToThisWindow(wnd, TRUE)` → simulated ALT tap (`keybd_event VK_MENU`) + `SetForegroundWindow`.
+- Added `GetLastError()` logging on each step.
+- Exponential backoff from first failure (interval ×2, ×4, ×8... capped at 30s).
+- Applied `config.debugLog` at plugin load in `SKSEPluginLoad`.
+- Added config clamping with warnings for out-of-range values.
+**Verification**: 
+- Build passes `relwithdebuginfo` (0.2.0.1)
+- TC-01..TC-07 from tests.md pass (refocus works against MO2/desktop/Notepad++; skip logs at info level for console/paused/tween/minimized)
+- No freezes (BUG-001 regression check)
+- Version 0.2.0.1 in DLL, meta.ini, CMakeLists.txt, vcpkg.json
+
 ## BUG-001 - Worker thread blocks SKSE task queue (freeze)
 **Severity**: Critical
 **Status**: Fixed (v0.2.0.0)

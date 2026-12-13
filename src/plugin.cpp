@@ -3,6 +3,7 @@
 #include "UI.h"
 #include "logger.h"
 #include <filesystem>
+#include <spdlog/spdlog.h>
 
 namespace {
     void EnsureConfigDir() {
@@ -83,6 +84,12 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
 
     // Load settings early (uses defaults if file doesn't exist yet)
     AutoFocusVR::Settings::GetSingleton()->Load(AutoFocusVR::Settings::kSettingsPath);
+
+    // Apply debug log level from settings
+    if (AutoFocusVR::Settings::GetSingleton()->GetConfig().debugLog) {
+        spdlog::set_level(spdlog::level::debug);
+        spdlog::flush_on(spdlog::level::debug);
+    }
 
     // Register messaging listener
     SKSE::GetMessagingInterface()->RegisterListener(OnMessage);

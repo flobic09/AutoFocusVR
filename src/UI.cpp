@@ -124,7 +124,7 @@ void __stdcall UI::RenderSettings() {
         }
     }
     ImGuiMCP::SameLine();
-    HelpMarker("How often to check for focus loss (min 50, max 60000). Lower = faster refocus, higher = more stable. Default 500ms.");
+    HelpMarker("How often to check for focus loss (min 100, max 30000). Lower = faster refocus, higher = more stable. Default 3000ms.");
 
     ImGuiMCP::Separator();
 

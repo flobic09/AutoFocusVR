@@ -35,7 +35,7 @@ namespace AutoFocusVR {
         std::atomic<bool> m_tweenMenuOpen{false};
         std::atomic<bool> m_enabled{true};
         std::atomic<int> m_refocusDelayMs{500};
-        std::atomic<int> m_checkIntervalMs{500};
+        std::atomic<int> m_checkIntervalMs{3000};
         std::atomic<bool> m_refocusMinimized{false};
 
         // Prevent re-entrant refocus

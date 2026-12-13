@@ -183,13 +183,18 @@ void WindowFocusManager::RefocusIfNeeded() {
             m_lastForegroundTime.store(now);
             m_consecutiveFailures = 0;
         } else {
-            m_consecutiveFailures++;
-            // After repeated failures, back off to avoid log spam and CPU waste
-            if (m_consecutiveFailures.load() >= 5) {
-                // Extend the "last foreground" time to create a longer cooldown
-                m_lastForegroundTime.store(now + std::chrono::seconds(10));
-                logger::warn("WindowFocusManager: {} consecutive refocus failures, backing off for 10s", m_consecutiveFailures.load());
+            int failures = ++m_consecutiveFailures;
+            // Exponential backoff starting from first failure: 2x, 4x, 8x... capped at 30s
+            int intervalMs = m_checkIntervalMs.load();
+            int multiplier = 1;
+            for (int i = 1; i < failures; ++i) {
+                multiplier *= 2;
+                if (multiplier > 8) { multiplier = 8; break; }
             }
+            int backoffMs = intervalMs * multiplier;
+            if (backoffMs > 30000) backoffMs = 30000;
+            m_lastForegroundTime.store(now + std::chrono::milliseconds(backoffMs));
+            logger::warn("WindowFocusManager: Refocus failed ({}), backing off for {} ms", failures, backoffMs);
         }
 
         m_refocusInProgress.store(false);
@@ -208,11 +213,36 @@ bool WindowFocusManager::RefocusWindow() {
     // Try to allow foreground activation (helps with Vista+ restrictions)
     AllowSetForegroundWindow(ASFW_ANY);
 
-    // First try simple SetForegroundWindow
+    // Step 1: Try simple SetForegroundWindow
     if (SetForegroundWindow(wnd)) {
         logger::info("WindowFocusManager: Refocused via SetForegroundWindow");
         return true;
     }
+
+    DWORD lastErr = GetLastError();
+    logger::warn("WindowFocusManager: SetForegroundWindow failed (err={}). Foreground: {:#x}", lastErr, reinterpret_cast<std::uintptr_t>(foreWnd));
+
+    // Step 2: SwitchToThisWindow (documented Win32 focus switch)
+    SwitchToThisWindow(wnd, TRUE);
+    if (GetForegroundWindow() == wnd) {
+        logger::info("WindowFocusManager: Refocused via SwitchToThisWindow");
+        return true;
+    }
+
+    lastErr = GetLastError();
+    logger::warn("WindowFocusManager: SwitchToThisWindow failed (err={})", lastErr);
+
+    // Step 3: Simulated ALT tap + SetForegroundWindow (satisfies "last input" rule)
+    // This mimics the user pressing ALT to unlock foreground
+    keybd_event(VK_MENU, 0, 0, 0);
+    keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
+    if (SetForegroundWindow(wnd)) {
+        logger::info("WindowFocusManager: Refocused via ALT+SetForegroundWindow");
+        return true;
+    }
+
+    lastErr = GetLastError();
+    logger::warn("WindowFocusManager: ALT+SetForegroundWindow failed (err={})", lastErr);
 
     // Log what window currently has foreground (for diagnostics)
     if (foreWnd && foreWnd != wnd) {
@@ -220,29 +250,10 @@ bool WindowFocusManager::RefocusWindow() {
         GetWindowTextA(foreWnd, foreTitle, sizeof(foreTitle));
         DWORD forePid = 0;
         GetWindowThreadProcessId(foreWnd, &forePid);
-        logger::warn("WindowFocusManager: SetForegroundWindow failed. Foreground window: {:#x} (PID: {}, Title: '{}')",
+        logger::warn("WindowFocusManager: All refocus methods failed. Foreground window: {:#x} (PID: {}, Title: '{}')",
                      reinterpret_cast<std::uintptr_t>(foreWnd), forePid, foreTitle);
     }
 
-    // Fallback: AttachThreadInput method (like OpenComposite) - NO BringWindowToTop
-    DWORD foreThread = GetWindowThreadProcessId(foreWnd, nullptr);
-    DWORD thisThread = GetCurrentThreadId();
-
-    if (foreThread != thisThread) {
-        if (AttachThreadInput(thisThread, foreThread, TRUE)) {
-            // Don't call BringWindowToTop - it can hang indefinitely
-            SetForegroundWindow(wnd);
-            SetFocus(wnd);
-            AttachThreadInput(thisThread, foreThread, FALSE);
-
-            if (GetForegroundWindow() == wnd) {
-                logger::info("WindowFocusManager: Refocused via AttachThreadInput");
-                return true;
-            }
-        }
-    }
-
-    logger::warn("WindowFocusManager: Refocus failed (both methods)");
     return false;
 }
 

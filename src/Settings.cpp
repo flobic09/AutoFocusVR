@@ -20,9 +20,26 @@ bool Settings::Load(const std::string& path) {
     }
     logger::info("Settings::Load: Successfully loaded {}", path);
 
-    m_config.enabled = ini.GetBoolValue("General", "Enabled", true);
-    m_config.refocusDelayMs = std::clamp(static_cast<int>(ini.GetLongValue("General", "RefocusDelayMs", 500)), 50, 60000);
-    m_config.checkIntervalMs = std::clamp(static_cast<int>(ini.GetLongValue("General", "CheckIntervalMs", 500)), 50, 60000);
+    // RefocusDelayMs: clamp to [50, 60000], warn if clamped
+    {
+        int raw = static_cast<int>(ini.GetLongValue("General", "RefocusDelayMs", 500));
+        int clamped = std::clamp(raw, 50, 60000);
+        if (raw != clamped) {
+            logger::warn("Settings::Load: RefocusDelayMs={} clamped to {}", raw, clamped);
+        }
+        m_config.refocusDelayMs = clamped;
+    }
+
+    // CheckIntervalMs: clamp to [100, 30000], warn if clamped
+    {
+        int raw = static_cast<int>(ini.GetLongValue("General", "CheckIntervalMs", 3000));
+        int clamped = std::clamp(raw, 100, 30000);
+        if (raw != clamped) {
+            logger::warn("Settings::Load: CheckIntervalMs={} clamped to {}", raw, clamped);
+        }
+        m_config.checkIntervalMs = clamped;
+    }
+
     m_config.skipWhenPaused = ini.GetBoolValue("General", "SkipWhenPaused", true);
     m_config.skipInConsole = ini.GetBoolValue("General", "SkipInConsole", true);
     m_config.skipInTweenMenu = ini.GetBoolValue("General", "SkipInTweenMenu", true);
