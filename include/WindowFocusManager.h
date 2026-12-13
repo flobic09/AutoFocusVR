@@ -17,7 +17,7 @@ namespace AutoFocusVR {
         WindowFocusManager() = default;
         ~WindowFocusManager() = default;
         
-        void RunWorker();
+        void RunWorker(std::stop_token);
         void RefocusTick();
         bool ShouldRefocus() const;
         bool RefocusWindow();
