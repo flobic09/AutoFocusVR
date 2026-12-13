@@ -1,7 +1,7 @@
 #include "WindowFocusManager.h"
 #include "Settings.h"
 #include "logger.h"
-#include <RE/S/Skyrim.h>
+#include <RE/Skyrim.h>
 #include <SKSE/SKSE.h>
 #include <Windows.h>
 
@@ -65,11 +65,11 @@ void WindowFocusManager::RefocusTick() {
     }
     
     REX::W32::HWND hwnd = m_gameHwnd.load();
-    if (!hwnd || !IsWindow(hwnd)) {
+    if (!hwnd || !IsWindow(reinterpret_cast<HWND>(hwnd))) {
         // Try to re-resolve from Main
         if (auto* main = RE::Main::GetSingleton()) {
             hwnd = main->GetMainRuntimeData().wnd;
-            if (hwnd && IsWindow(hwnd)) {
+            if (hwnd && IsWindow(reinterpret_cast<HWND>(hwnd))) {
                 m_gameHwnd.store(hwnd);
             } else {
                 return;
@@ -79,7 +79,7 @@ void WindowFocusManager::RefocusTick() {
         }
     }
     
-    const bool isForeground = (GetForegroundWindow() == hwnd);
+    const bool isForeground = (GetForegroundWindow() == reinterpret_cast<HWND>(hwnd));
     
     if (isForeground) {
         if (!m_wasForeground.exchange(true)) {
@@ -132,7 +132,7 @@ void WindowFocusManager::RefocusTick() {
     }
     
     // Check minimized state
-    if (!config.refocusMinimized && IsIconic(hwnd)) {
+    if (!config.refocusMinimized && IsIconic(reinterpret_cast<HWND>(hwnd))) {
         if (config.debugLog) {
             logger::debug("WindowFocusManager: Skip refocus - window minimized");
         }
@@ -154,12 +154,14 @@ void WindowFocusManager::RefocusTick() {
 
 bool WindowFocusManager::RefocusWindow() {
     REX::W32::HWND hwnd = m_gameHwnd.load();
-    if (!hwnd || !IsWindow(hwnd)) {
+    if (!hwnd || !IsWindow(reinterpret_cast<HWND>(hwnd))) {
         return false;
     }
     
+    HWND wnd = reinterpret_cast<HWND>(hwnd);
+    
     // First try simple SetForegroundWindow
-    if (SetForegroundWindow(hwnd)) {
+    if (SetForegroundWindow(wnd)) {
         logger::info("WindowFocusManager: Refocused via SetForegroundWindow");
         return true;
     }
@@ -170,12 +172,12 @@ bool WindowFocusManager::RefocusWindow() {
     
     if (foreThread != thisThread) {
         if (AttachThreadInput(thisThread, foreThread, TRUE)) {
-            BringWindowToTop(hwnd);
-            SetForegroundWindow(hwnd);
-            SetFocus(hwnd);
+            BringWindowToTop(wnd);
+            SetForegroundWindow(wnd);
+            SetFocus(wnd);
             AttachThreadInput(thisThread, foreThread, FALSE);
             
-            if (GetForegroundWindow() == hwnd) {
+            if (GetForegroundWindow() == wnd) {
                 logger::info("WindowFocusManager: Refocused via AttachThreadInput");
                 return true;
             }

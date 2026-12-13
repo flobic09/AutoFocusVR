@@ -2,6 +2,7 @@
 #include "WindowFocusManager.h"
 #include "logger.h"
 #include <filesystem>
+#include <Windows.h>
 
 namespace {
     std::string g_settingsPath = "Data/SKSE/Plugins/AutoFocusVR/AutoFocusVR.ini";
@@ -33,7 +34,7 @@ void OnMessage(SKSE::MessagingInterface::Message* message) {
         // Get game window handle from Main
         if (auto* main = RE::Main::GetSingleton()) {
             auto hwnd = main->GetMainRuntimeData().wnd;
-            if (hwnd && IsWindow(hwnd)) {
+            if (hwnd && IsWindow(reinterpret_cast<HWND>(hwnd))) {
                 AutoFocusVR::WindowFocusManager::GetSingleton()->SetGameWindowHandle(hwnd);
             } else {
                 logger::warn("WindowFocusManager: Could not get valid game HWND from Main");
@@ -49,7 +50,7 @@ void OnMessage(SKSE::MessagingInterface::Message* message) {
         // Re-resolve window handle on load (in case it changed)
         if (auto* main = RE::Main::GetSingleton()) {
             auto hwnd = main->GetMainRuntimeData().wnd;
-            if (hwnd && IsWindow(hwnd)) {
+            if (hwnd && IsWindow(reinterpret_cast<HWND>(hwnd))) {
                 AutoFocusVR::WindowFocusManager::GetSingleton()->SetGameWindowHandle(hwnd);
             }
         }
@@ -59,7 +60,7 @@ void OnMessage(SKSE::MessagingInterface::Message* message) {
         // Re-resolve window handle on new game
         if (auto* main = RE::Main::GetSingleton()) {
             auto hwnd = main->GetMainRuntimeData().wnd;
-            if (hwnd && IsWindow(hwnd)) {
+            if (hwnd && IsWindow(reinterpret_cast<HWND>(hwnd))) {
                 AutoFocusVR::WindowFocusManager::GetSingleton()->SetGameWindowHandle(hwnd);
             }
         }
