@@ -7,7 +7,7 @@ namespace AutoFocusVR {
     struct Config {
         bool enabled = true;
         int refocusDelayMs = 500;
-        int checkIntervalMs = 500;
+        int checkIntervalMs = 3000;
         bool skipWhenPaused = true;
         bool skipInConsole = true;
         bool skipInTweenMenu = true;

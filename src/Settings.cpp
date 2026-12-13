@@ -2,6 +2,7 @@
 #include <SimpleIni.h>
 #include "logger.h"
 #include <algorithm>
+#include <filesystem>
 
 namespace AutoFocusVR {
 
@@ -36,6 +37,8 @@ bool Settings::Load(const std::string& path) {
 }
 
 void Settings::Save(const std::string& path) const {
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path());
+
     CSimpleIniA ini;
     ini.SetBoolValue("General", "Enabled", m_config.enabled);
     ini.SetLongValue("General", "RefocusDelayMs", m_config.refocusDelayMs);
