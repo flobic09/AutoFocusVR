@@ -46,7 +46,7 @@ void WindowFocusManager::RunWorker(std::stop_token st) {
     using namespace std::chrono_literals;
     
     while (!st.stop_requested()) {
-        std::this_thread::sleep_for(100ms);
+        std::this_thread::sleep_for(3s);
         
         if (st.stop_requested()) break;
         
