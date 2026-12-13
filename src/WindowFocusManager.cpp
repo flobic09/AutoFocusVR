@@ -49,18 +49,33 @@ void WindowFocusManager::RunWorker(std::stop_token st) {
         
         if (st.stop_requested()) break;
         
-        // Post the actual check to the game thread via SKSE task interface
+        // Check and cache UI state on game thread
         if (auto* taskInterface = SKSE::GetTaskInterface()) {
-            taskInterface->AddTask([this]() { RefocusTick(); });
+            taskInterface->AddTask([this]() { CheckAndCacheUIState(); });
         }
+        
+        // Do the refocus check on worker thread (not blocking SKSE task queue)
+        RefocusIfNeeded();
     }
 }
 
-void WindowFocusManager::RefocusTick() {
+void WindowFocusManager::CheckAndCacheUIState() {
     const auto* settings = Settings::GetSingleton();
     const auto& config = settings->GetConfig();
     
-    if (!config.enabled) {
+    m_enabled.store(config.enabled);
+    m_refocusDelayMs = config.refocusDelayMs;
+    m_refocusMinimized.store(config.refocusMinimized);
+    
+    if (auto* ui = RE::UI::GetSingleton()) {
+        m_gamePaused.store(ui->GameIsPaused());
+        m_consoleOpen.store(ui->IsMenuOpen(RE::Console::MENU_NAME));
+        m_tweenMenuOpen.store(ui->IsMenuOpen(RE::TweenMenu::MENU_NAME));
+    }
+}
+
+void WindowFocusManager::RefocusIfNeeded() {
+    if (!m_enabled.load()) {
         return;
     }
     
@@ -79,7 +94,8 @@ void WindowFocusManager::RefocusTick() {
         }
     }
     
-    const bool isForeground = (GetForegroundWindow() == reinterpret_cast<HWND>(hwnd));
+    HWND wnd = reinterpret_cast<HWND>(hwnd);
+    const bool isForeground = (GetForegroundWindow() == wnd);
     
     if (isForeground) {
         if (!m_wasForeground.exchange(true)) {
@@ -94,48 +110,24 @@ void WindowFocusManager::RefocusTick() {
         logger::debug("WindowFocusManager: Window lost focus");
     }
     
-    // Check skip conditions
-    if (config.skipWhenPaused) {
-        if (auto* ui = RE::UI::GetSingleton()) {
-            if (ui->GameIsPaused()) {
-                if (config.debugLog) {
-                    logger::debug("WindowFocusManager: Skip refocus - game paused");
-                }
-                m_lastForegroundTime = std::chrono::steady_clock::now(); // Reset timer while paused
-                return;
-            }
-        }
+    // Check skip conditions using cached state
+    if (m_gamePaused.load()) {
+        m_lastForegroundTime = std::chrono::steady_clock::now(); // Reset timer while paused
+        return;
     }
     
-    if (config.skipInConsole) {
-        if (auto* ui = RE::UI::GetSingleton()) {
-            if (ui->IsMenuOpen(RE::Console::MENU_NAME)) {
-                if (config.debugLog) {
-                    logger::debug("WindowFocusManager: Skip refocus - console open");
-                }
-                m_lastForegroundTime = std::chrono::steady_clock::now();
-                return;
-            }
-        }
+    if (m_consoleOpen.load()) {
+        m_lastForegroundTime = std::chrono::steady_clock::now();
+        return;
     }
     
-    if (config.skipInTweenMenu) {
-        if (auto* ui = RE::UI::GetSingleton()) {
-            if (ui->IsMenuOpen(RE::TweenMenu::MENU_NAME)) {
-                if (config.debugLog) {
-                    logger::debug("WindowFocusManager: Skip refocus - tween menu open");
-                }
-                m_lastForegroundTime = std::chrono::steady_clock::now();
-                return;
-            }
-        }
+    if (m_tweenMenuOpen.load()) {
+        m_lastForegroundTime = std::chrono::steady_clock::now();
+        return;
     }
     
     // Check minimized state
-    if (!config.refocusMinimized && IsIconic(reinterpret_cast<HWND>(hwnd))) {
-        if (config.debugLog) {
-            logger::debug("WindowFocusManager: Skip refocus - window minimized");
-        }
+    if (!m_refocusMinimized.load() && IsIconic(wnd)) {
         return;
     }
     
@@ -143,12 +135,20 @@ void WindowFocusManager::RefocusTick() {
     const auto now = std::chrono::steady_clock::now();
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_lastForegroundTime);
     
-    if (elapsed.count() >= config.refocusDelayMs) {
-        if (config.debugLog) {
-            logger::info("WindowFocusManager: Refocusing after {} ms unfocused", elapsed.count());
+    if (elapsed.count() >= m_refocusDelayMs) {
+        // Prevent re-entrant refocus attempts
+        if (m_refocusInProgress.exchange(true)) {
+            return; // Another refocus already in progress
         }
-        RefocusWindow();
-        m_lastForegroundTime = now; // Reset to avoid rapid re-refocus
+        
+        logger::info("WindowFocusManager: Refocusing after {} ms unfocused", elapsed.count());
+        bool success = RefocusWindow();
+        
+        if (success) {
+            m_lastForegroundTime = now;
+        }
+        
+        m_refocusInProgress.store(false);
     }
 }
 
@@ -166,13 +166,13 @@ bool WindowFocusManager::RefocusWindow() {
         return true;
     }
     
-    // Fallback: AttachThreadInput method (like OpenComposite)
+    // Fallback: AttachThreadInput method (like OpenComposite) - NO BringWindowToTop
     DWORD foreThread = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);
     DWORD thisThread = GetCurrentThreadId();
     
     if (foreThread != thisThread) {
         if (AttachThreadInput(thisThread, foreThread, TRUE)) {
-            BringWindowToTop(wnd);
+            // Don't call BringWindowToTop - it can hang indefinitely
             SetForegroundWindow(wnd);
             SetFocus(wnd);
             AttachThreadInput(thisThread, foreThread, FALSE);

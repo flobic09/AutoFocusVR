@@ -2,7 +2,6 @@
 #include "WindowFocusManager.h"
 #include "logger.h"
 #include <filesystem>
-#include <Windows.h>
 
 namespace {
     std::string g_settingsPath = "Data/SKSE/Plugins/AutoFocusVR/AutoFocusVR.ini";
@@ -80,11 +79,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
 
     SKSE::Init(skse);
 
-    // Ensure config directory and default config
-    EnsureConfigDir();
-    GenerateDefaultConfig();
-
-    // Load settings early for any pre-data-loaded use
+    // Load settings early (uses defaults if file doesn't exist yet)
     AutoFocusVR::Settings::GetSingleton()->Load(g_settingsPath);
 
     // Register messaging listener
