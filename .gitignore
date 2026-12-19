@@ -1,5 +1,30 @@
-.idea
-.vs
-.vscode/settings.json
-build
-cmake-build*config.local.md
+# Build outputs
+build/
+cmake-build*/
+*.dll
+*.lib
+*.exp
+*.pdb
+
+# IDE / Editor
+.idea/
+.vs/
+.vscode/
+*.user
+*.sln.docstates
+
+# Local config (copy config.local.example.md -> config.local.md and edit)
+config.local.md
+
+# Logs
+*.log
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Packages
+*.vsix
+
+# vcpkg (if ever copied locally)
+vcpkg_installed/
