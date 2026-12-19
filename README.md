@@ -28,7 +28,7 @@ Unlike the original *Skyrim VR Refocused* (Nexus 32737), this plugin:
 [General]
 Enabled=true                    ; Master toggle
 RefocusDelayMs=500              ; Milliseconds unfocused before refocusing (min 50, max 60000)
-CheckIntervalMs=500             ; How often to check for focus loss (min 50, max 60000)
+CheckIntervalMs=3000            ; How often to check for focus loss (min 100, max 30000)
 SkipWhenPaused=true             ; Skip refocus while game is paused (console, menus, dialogue, etc.)
 SkipInConsole=true              ; Skip while console is open
 SkipInTweenMenu=true            ; Skip while tween menu (loading/fade) is open
@@ -38,7 +38,7 @@ DebugLog=false                  ; Verbose debug logging
 
 - `SkipWhenPaused=true` covers console, tween menu, dialogue, containers, books, map, main menu, loading screens — any menu that increments `numPausesGame`.
 - `SkipInConsole`/`SkipInTweenMenu` are redundant with `SkipWhenPaused` but kept for explicit control.
-- `CheckIntervalMs` controls how frequently the plugin checks for focus loss. Lower = faster refocus, higher = more stable. Default 500ms.
+- `CheckIntervalMs` controls how frequently the plugin checks for focus loss. Lower = faster refocus, higher = more stable. Default 3000ms.
 
 ## In-Game Settings Menu
 
@@ -72,4 +72,8 @@ Plugin log: `<Skyrim VR>\My Games\Skyrim VR\SKSE\AutoFocusVR.log` (or MO2 equiva
 
 ## License
 
-MIT — do whatever, but keep the license notice.
+GPL-3.0-or-later — see [LICENSE](LICENSE) for full text.
+
+This project statically links CommonLibSSE-NG (GPL-3.0-or-later with Modding/Linking Exceptions). The exceptions cover linking against Skyrim, SKSE, and GPU SDKs — they do **not** cover plugin code. Therefore, AutoFocus VR is licensed under GPL-3.0-or-later.
+
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.html)
